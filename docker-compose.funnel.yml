@@ -1,0 +1,140 @@
+# Funnel deployment: public MCP endpoint over Tailscale Funnel, TLS
+# terminated on this machine by the tailscale-pl container. Adapted from the
+# Lunch Money deployment's docker-compose.funnel.yml — same three-container
+# shape, same shared network namespace:
+#
+#   Anthropic's backend  --HTTPS-->  projectionlab.<tailnet>.ts.net
+#                                        |  (TLS ends here)
+#                        tailscale-pl :443 --> caddy :80 --> pl-mcp :7301
+#                        \_________ shared network namespace _________/
+#
+# `tailscale serve` will only proxy to http://127.0.0.1 — it rejects
+# hostnames — hence network_mode: service:tailscale-pl on the other two and
+# no `networks:` section anywhere.
+#
+# This is a SECOND tailnet node, separate from the Lunch Money one: own
+# state volume, own hostname, own Funnel, own BASE_URL. Either service can
+# be taken down without touching the other.
+#
+# THE HOST'S tailscaled IS ON A WORK TAILNET AND MUST STAY THERE. Never run
+# a bare `tailscale` command on this machine for this project. Always:
+#   docker compose -f docker-compose.funnel.yml exec tailscale-pl tailscale status
+#   docker compose -f docker-compose.funnel.yml exec tailscale-pl tailscale funnel status
+#
+# STOP THE LOCAL PHASE FIRST (container name pl-mcp collides):
+#   docker compose down
+# Then:
+#   docker compose -f docker-compose.funnel.yml up -d
+# and remember -f on every subsequent command.
+#
+# Requires in .env (next to this file, see .env.example):
+#   PL_MCP_TOKEN=<openssl rand -base64 48 — fresh, NOT the Lunch Money one>
+#   TS_AUTHKEY=<reusable auth key from the PERSONAL tailnet>
+#   FUNNEL_BASE_URL=https://projectionlab.<tailnet>.ts.net
+#
+# Prerequisites on the PERSONAL tailnet, set in the admin console before the
+# first `up`, or tailscaled will start and then fail to serve:
+#   - MagicDNS enabled
+#   - HTTPS certificates enabled
+#   - the `funnel` node attribute granted in the tailnet policy file
+#   - the auth key is reusable (so a container rebuild can re-register)
+
+services:
+  tailscale-pl:
+    container_name: tailscale-pl
+    image: tailscale/tailscale:stable
+    # Becomes the ts.net node name: projectionlab.<tailnet>.ts.net
+    hostname: projectionlab
+    restart: unless-stopped
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:?set in .env}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      # Userspace networking: no /dev/net/tun, no NET_ADMIN, no host
+      # netfilter changes. Inbound Funnel traffic proxied to loopback is all
+      # we need.
+      - TS_USERSPACE=true
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      # containerboot substitutes ${TS_CERT_DOMAIN} itself. That is NOT a
+      # compose variable — do not "fix" it, do not inline into environment.
+      - ./tailscale/serve.json:/config/serve.json:ro
+
+  pl-mcp:
+    container_name: pl-mcp
+    build: .
+    restart: unless-stopped
+    # Shares tailscale-pl's network namespace — see the header. No ports:
+    # the only route in is Funnel -> caddy -> here.
+    network_mode: service:tailscale-pl
+    depends_on: [tailscale-pl]
+    # Same runtime posture as docker-compose.yml (which see): non-root as
+    # the bind-mount owner, Chromium sandbox on under the seccomp profile.
+    # Unlike the Lunch Money container this cannot be read_only or
+    # cap_drop: ALL — Chromium needs a writable profile and more caps.
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+      PROJECTIONLAB_HOST: 0.0.0.0
+      PROJECTIONLAB_CHROMIUM_SANDBOX: "true"
+      PROJECTIONLAB_KEY_PATH: /data/key
+      PROJECTIONLAB_PROFILE_DIR: /data/profile
+      PROJECTIONLAB_BACKUPS_DIR: /data/backups
+      MCP_AUTH_TOKEN: ${PL_MCP_TOKEN:?set in .env}
+      # The exact public URL clients reach: https, no port, NO TRAILING
+      # SLASH. This becomes the OAuth issuer and every advertised endpoint
+      # is built from it; a mismatch registers cleanly and then fails at the
+      # token step.
+      BASE_URL: ${FUNNEL_BASE_URL:?set in .env}
+    volumes:
+      - ${HOME}/.config/projectionlab:/data
+    security_opt:
+      - seccomp:./deploy/seccomp_profile.json
+      - no-new-privileges:true
+    shm_size: 1gb
+    mem_limit: 1500m
+    init: true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7301/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    container_name: pl-caddy
+    build: ./caddy
+    restart: unless-stopped
+    # Must be in tailscale-pl's namespace: `tailscale serve` can only proxy
+    # to http://127.0.0.1, so Caddy has to BE tailscaled's loopback :80.
+    network_mode: service:tailscale-pl
+    depends_on: [tailscale-pl, pl-mcp]
+    environment:
+      # Shared-namespace loopback, not a service name — there is no bridge
+      # network here for DNS-based service discovery.
+      - MCP_UPSTREAM=127.0.0.1:7301
+      # Anthropic's documented connector egress range — defence in depth
+      # against a leaked MCP_AUTH_TOKEN. If the range changes, the connector
+      # 404s and caddy's logs show the rejected client_ip.
+      - ANTHROPIC_IPS=160.79.104.0/21
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  # Holds the node identity. Delete it and the node re-registers under a new
+  # name (projectionlab-1), which changes the ts.net hostname and breaks
+  # BASE_URL.
+  tailscale-state:
+  caddy-data:
+  caddy-config:

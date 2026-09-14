@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src/ src/
-RUN npx tsc
+RUN npx tsc && cp src/oauth.mjs dist/
 
 FROM mcr.microsoft.com/playwright:v1.63.0-noble
 WORKDIR /app

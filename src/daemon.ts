@@ -13,9 +13,11 @@
 
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { RequestHandler } from "express";
 import { createServer } from "./server.js";
 import { statusReport } from "./browser.js";
 import { apiKeyExists } from "./config.js";
+import { createOAuth } from "./oauth.mjs";
 
 // 127.0.0.1 when running directly on a host; 0.0.0.0 inside a container,
 // where the network namespace is the isolation boundary.
@@ -60,10 +62,39 @@ export function runDaemon(port?: number): void {
 
   const app = createMcpExpressApp({ host: HOST });
 
-  app.post("/mcp", async (req, res) => {
+  // OAuth 2.1 (claude.ai connectors can only speak OAuth). In-process, not a
+  // sidecar: the vendored authorization server mounts straight onto this
+  // Express app. Enabled only when both env vars are set, so local loopback
+  // deployments (and stdio mode, which never runs the daemon) keep working
+  // without secrets — but never expose an unauthenticated daemon beyond
+  // loopback.
+  const baseUrl = process.env.BASE_URL;
+  const authToken = process.env.MCP_AUTH_TOKEN;
+  let requireAuth: RequestHandler = (_req, _res, next) => next();
+  if (baseUrl && authToken) {
+    const oauth = createOAuth({
+      baseUrl,
+      authPassword: authToken,
+      serviceName: "projectionlab-mcp",
+    });
+    app.use(oauth.router);
+    requireAuth = oauth.requireAuth;
+    process.stderr.write(`pl-mcp daemon: OAuth enabled, issuer ${baseUrl}\n`);
+  } else {
+    process.stderr.write(
+      "pl-mcp daemon: OAuth DISABLED (BASE_URL / MCP_AUTH_TOKEN unset) — /mcp is unauthenticated; keep it loopback-only.\n",
+    );
+  }
+
+  app.post("/mcp", requireAuth, async (req, res) => {
     const server = createServer();
     try {
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      // enableJsonResponse: plain JSON replies instead of SSE streams —
+      // simpler through Caddy and Funnel, supported by every client.
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
       res.on("close", () => {
@@ -96,8 +127,8 @@ export function runDaemon(port?: number): void {
       error: { code: -32000, message: "Method not allowed (stateless transport)." },
       id: null,
     });
-  app.get("/mcp", methodNotAllowed);
-  app.delete("/mcp", methodNotAllowed);
+  app.get("/mcp", requireAuth, methodNotAllowed);
+  app.delete("/mcp", requireAuth, methodNotAllowed);
 
   app.listen(resolvedPort, HOST, () => {
     process.stderr.write(`pl-mcp daemon listening on http://${HOST}:${resolvedPort}/mcp\n`);

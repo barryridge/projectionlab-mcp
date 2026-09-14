@@ -33,8 +33,8 @@
     "dist/"
   ],
   "scripts": {
-    "build": "tsc",
-    "prepare": "tsc",
+    "build": "tsc && cp src/oauth.mjs dist/",
+    "prepare": "npm run build",
     "dev": "tsx src/cli.ts",
     "serve": "node dist/cli.js serve",
     "test": "echo 'no tests yet' && exit 1"

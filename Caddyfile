@@ -1,0 +1,88 @@
+# Caddy in front of pl-mcp. Adapted from the Lunch Money deployment's
+# Caddyfile (same jobs, same shape).
+#
+# Two jobs:
+#   1. 404 everything that is not one of the endpoints the server needs.
+#   2. Restrict the machine-to-machine endpoints to Anthropic's connector
+#      backend, and rate-limit the browser-facing consent endpoints.
+#
+# Caddy never terminates TLS here: tailscaled (Funnel) terminates TLS on this
+# machine and forwards cleartext to :80 inside the shared network namespace.
+# That is why auto_https is off and there is no domain in the site address.
+#
+# Requires the rate-limit module — see ./caddy/Dockerfile. The stock caddy
+# image will fail to start on this file.
+
+{
+	auto_https off
+	admin off
+	order rate_limit before basic_auth
+
+	servers {
+		# tailscaled (Funnel) forwards the real client address in
+		# X-Forwarded-For. Without this stanza {client_ip} below resolves to
+		# the proxy's own address, and BOTH the IP allowlist and the rate
+		# limits would silently match everything while appearing to work.
+		# Do not remove.
+		trusted_proxies static 127.0.0.1/8 ::1
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:80 {
+	log {
+		output stderr
+		format console
+	}
+
+	# --- Machine-to-machine -------------------------------------------------
+	# Only Anthropic's connector backend calls these. ANTHROPIC_IPS is set in
+	# the compose file. Documented range as of setup: 160.79.104.0/21
+	#   https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+	#
+	# If Anthropic changes the range, the connector breaks and requests land
+	# in the catch-all 404 below — `docker compose logs` on the caddy service
+	# shows the rejected client_ip. Escape hatch: ANTHROPIC_IPS=0.0.0.0/0 ::/0
+	@backend_allowed {
+		path /mcp /token /register /.well-known/oauth-authorization-server* /.well-known/oauth-protected-resource*
+		client_ip {$ANTHROPIC_IPS}
+	}
+
+	handle @backend_allowed {
+		# Generous: Claude bursts several tool calls per turn, and pl-mcp
+		# serializes them on one browser page anyway.
+		rate_limit {
+			zone backend {
+				key {client_ip}
+				events 1200
+				window 1m
+			}
+		}
+		reverse_proxy {$MCP_UPSTREAM}
+	}
+
+	# --- Browser-driven consent ---------------------------------------------
+	# Hit from whatever device Barry authorizes on, so not pinned to
+	# Anthropic's range. The server does a constant-time compare with a 750ms
+	# failure delay; this is the edge half of that defence.
+	@browser path /authorize /consent
+
+	handle @browser {
+		rate_limit {
+			zone consent {
+				key {client_ip}
+				events 20
+				window 1m
+			}
+		}
+		reverse_proxy {$MCP_UPSTREAM}
+	}
+
+	# --- Everything else ----------------------------------------------------
+	# Including /healthz (container-internal only) and the backend paths when
+	# they arrive from a non-allowlisted IP. Deliberately indistinguishable
+	# from a path that does not exist.
+	handle {
+		respond "Not Found" 404
+	}
+}

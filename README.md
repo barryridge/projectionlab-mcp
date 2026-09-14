@@ -55,6 +55,12 @@ runs non-root with Chromium's sandbox enabled via `deploy/seccomp_profile.json`
 (the official Playwright profile); the base image tag in the `Dockerfile` must
 match the `playwright` version in `package.json`.
 
+For a public claude.ai connector, `docker-compose.funnel.yml` adds OAuth 2.1
+(vendored from Squixx's lunchmoney-mcp-server-oauth, MIT), a Caddy allowlist
+pinned to Anthropic's connector egress range, and a Tailscale Funnel node —
+TLS terminates on your machine, no ports forwarded. Setup and constraints are
+documented in that file's header; secrets go in `.env` (see `.env.example`).
+
 Save your Plugin API key (Settings → Plugins → Generate):
 
 ```sh
