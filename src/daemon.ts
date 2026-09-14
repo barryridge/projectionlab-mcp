@@ -14,9 +14,38 @@
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer } from "./server.js";
+import { statusReport } from "./browser.js";
 
 const HOST = "127.0.0.1";
 const DEFAULT_PORT = 7301;
+
+// Session-durability instrumentation: log signedIn/pluginApiReady on an
+// interval so the daemon's stderr becomes a record of how often the Firebase
+// session actually drops. That number decides whether remote re-auth is ever
+// worth building. 0 disables. Note the first tick lazy-launches Chromium —
+// deliberate, since a continuously-running context is what we're measuring.
+const STATUS_INTERVAL_MS = process.env.PROJECTIONLAB_STATUS_INTERVAL_MS
+  ? parseInt(process.env.PROJECTIONLAB_STATUS_INTERVAL_MS, 10)
+  : 30 * 60_000;
+
+function startStatusTicker(): void {
+  if (!Number.isFinite(STATUS_INTERVAL_MS) || STATUS_INTERVAL_MS <= 0) return;
+  const tick = async () => {
+    try {
+      const s = await statusReport();
+      process.stderr.write(
+        `pl-mcp status ${new Date().toISOString()} signedIn=${s.signedIn} pluginApiReady=${s.pluginApiReady}${s.error ? ` error=${JSON.stringify(s.error)}` : ""}\n`,
+      );
+    } catch (e: any) {
+      process.stderr.write(
+        `pl-mcp status ${new Date().toISOString()} probe-failed: ${String(e?.message ?? e)}\n`,
+      );
+    }
+  };
+  const interval = setInterval(tick, STATUS_INTERVAL_MS);
+  interval.unref();
+  void tick();
+}
 
 export function runDaemon(port?: number): void {
   const resolvedPort =
@@ -62,5 +91,6 @@ export function runDaemon(port?: number): void {
 
   app.listen(resolvedPort, HOST, () => {
     process.stderr.write(`pl-mcp daemon listening on http://${HOST}:${resolvedPort}/mcp\n`);
+    startStatusTicker();
   });
 }

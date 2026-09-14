@@ -125,7 +125,10 @@ export async function getReadyPage(): Promise<Page> {
 
   if (status === "signed_out") {
     throw new Error(
-      "signed_out: ProjectionLab session is not signed in. Run `pl-mcp login` to sign in once; cookies will persist for future calls.",
+      "signed_out: The ProjectionLab session has expired or was never signed in. " +
+        "Tell the user plainly: the ProjectionLab session needs a fresh sign-in at the desk " +
+        "(run the pl_login_interactive tool, or `pl-mcp login` on the host — it opens a browser window, so it needs a display). " +
+        "Once signed in, the session persists and no re-auth is needed for future calls.",
     );
   }
   if (status === "api_booting") {
