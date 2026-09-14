@@ -175,7 +175,7 @@ export function createServer(): McpServer {
       id: z.string().optional().describe("Today-account id (from pl_get_accounts)"),
       name: z.string().optional().describe("Case-insensitive substring of account name (alternative to id)"),
       fields: z
-        .record(z.unknown())
+        .record(z.string(), z.unknown())
         .describe('Fields to update, e.g. { "balance": 125000 } or { "balance": 125000, "costBasis": 90000 }'),
       skip_snapshot: z
         .boolean()
@@ -209,7 +209,7 @@ export function createServer(): McpServer {
               assetId: z.string().optional(),
               accountId: z.string().optional(),
             }),
-            fields: z.record(z.unknown()),
+            fields: z.record(z.string(), z.unknown()),
           }),
         )
         .optional()
