@@ -38,6 +38,23 @@ npm run build                       # compiles TypeScript to dist/
 npm link                            # puts pl-mcp on your PATH (alternative: ./node_modules/.bin/pl-mcp)
 ```
 
+### Run in Docker (Linux)
+
+The daemon can run containerized (this replaced the original launchd installer).
+Save your key and complete the one-time login on the host first (below), then:
+
+```sh
+docker compose up -d                # daemon on 127.0.0.1:7301, healthcheck on /healthz
+```
+
+`~/.config/projectionlab` is bind-mounted in: the key, the signed-in Chromium
+profile, and snapshots all live on the host. Only one process can drive that
+profile at a time — `docker compose stop` before running `pl-mcp login` or
+stdio-mode `pl-mcp serve` on the host, and start it again after. The container
+runs non-root with Chromium's sandbox enabled via `deploy/seccomp_profile.json`
+(the official Playwright profile); the base image tag in the `Dockerfile` must
+match the `playwright` version in `package.json`.
+
 Save your Plugin API key (Settings → Plugins → Generate):
 
 ```sh

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.git/
+.agent-shell/
+*.log
+.env
+.env.*
+CLAUDE.md
+PLAN.md
+backups/
+projectionlab-*.json

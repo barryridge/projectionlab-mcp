@@ -77,6 +77,7 @@ async function launch(headless: boolean): Promise<{ ctx: BrowserContext; page: P
   await fs.mkdir(config.profileDir, { recursive: true });
   const newCtx = await chromium.launchPersistentContext(config.profileDir, {
     headless,
+    chromiumSandbox: config.chromiumSandbox,
     args: ["--disable-blink-features=AutomationControlled"],
   });
   const newPage = newCtx.pages()[0] ?? (await newCtx.newPage());
@@ -166,6 +167,7 @@ export async function loginInteractive(timeoutMs = 5 * 60_000): Promise<void> {
   await fs.mkdir(config.profileDir, { recursive: true });
   const interactive = await chromium.launchPersistentContext(config.profileDir, {
     headless: false,
+    chromiumSandbox: config.chromiumSandbox,
     args: ["--disable-blink-features=AutomationControlled"],
   });
   const p = interactive.pages()[0] ?? (await interactive.newPage());

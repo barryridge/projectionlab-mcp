@@ -1,0 +1,52 @@
+# Phase 4 shape: daemon only, published on loopback for local testing.
+# Phase 5 adds caddy + tailscale-pl sharing this service's network namespace
+# and removes the host port publish.
+#
+# The bind mount is live state, not config: the Chromium profile inside holds
+# a signed-in Firebase session. Only one process can drive that profile at a
+# time — stop this container before running `pl-mcp login` or stdio-mode
+# `pl-mcp serve` on the host, and vice versa.
+services:
+  pl-mcp:
+    build: .
+    container_name: pl-mcp
+    restart: unless-stopped
+    # Run as the host user that owns the bind mount (pwuser in the noble
+    # image is 1001, which does not match). Still non-root, so Chromium's
+    # sandbox stays usable. HOME must be writable for Chromium's dotfiles.
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+      PROJECTIONLAB_HOST: 0.0.0.0
+      # Chromium sandbox ON in the container (the seccomp profile below
+      # provides the user-namespace syscalls). Host stdio mode leaves it off.
+      PROJECTIONLAB_CHROMIUM_SANDBOX: "true"
+      PROJECTIONLAB_KEY_PATH: /data/key
+      PROJECTIONLAB_PROFILE_DIR: /data/profile
+      PROJECTIONLAB_BACKUPS_DIR: /data/backups
+    volumes:
+      - ${HOME}/.config/projectionlab:/data
+    ports:
+      - "127.0.0.1:7301:7301"
+    # Keeps Chromium's own sandbox working as an unprivileged user: the
+    # official Playwright seccomp profile (Docker's default plus the
+    # user-namespace syscalls). Preferred over --no-sandbox.
+    security_opt:
+      - seccomp:./deploy/seccomp_profile.json
+    # Chromium wants real shared memory; the 64MB container default crashes
+    # tabs under load.
+    shm_size: 1gb
+    mem_limit: 1500m
+    init: true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:7301/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
