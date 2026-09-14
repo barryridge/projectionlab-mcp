@@ -15,8 +15,11 @@ import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createServer } from "./server.js";
 import { statusReport } from "./browser.js";
+import { apiKeyExists } from "./config.js";
 
-const HOST = "127.0.0.1";
+// 127.0.0.1 when running directly on a host; 0.0.0.0 inside a container,
+// where the network namespace is the isolation boundary.
+const HOST = process.env.PROJECTIONLAB_HOST || "127.0.0.1";
 const DEFAULT_PORT = 7301;
 
 // Session-durability instrumentation: log signedIn/pluginApiReady on an
@@ -77,6 +80,13 @@ export function runDaemon(port?: number): void {
         });
       }
     }
+  });
+
+  // Container healthcheck. Deliberately cheap: reports process liveness and
+  // key presence only, never launches Chromium and never waits on the page
+  // queue (a long pl_create_scenario must not fail the healthcheck).
+  app.get("/healthz", (_req, res) => {
+    res.json({ ok: true, apiKeyPresent: apiKeyExists(), uptimeSeconds: Math.round(process.uptime()) });
   });
 
   // Stateless mode: server-initiated streaming (GET) and session deletion (DELETE) aren't applicable.

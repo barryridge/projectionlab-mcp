@@ -4,9 +4,8 @@
  * pl-mcp — CLI entry point.
  *
  * Subcommands:
- *   daemon              Run the long-lived HTTP server (recommended).
- *   daemon install      Install + start the launchd user agent (macOS).
- *   daemon uninstall    Stop + remove the launchd user agent (macOS).
+ *   daemon              Run the long-lived HTTP server (recommended; in
+ *                       production it lives in the Docker container).
  *   bridge              Stdio MCP server that proxies to the running daemon.
  *   serve               Run the MCP server over stdio (single-host fallback).
  *   login               Open a headed browser for one-time Firebase sign-in.
@@ -22,7 +21,6 @@ import { config } from "./config.js";
 import { tryAcquireLock, releaseLock, readLockOwner } from "./lock.js";
 import { runDaemon } from "./daemon.js";
 import { runBridge } from "./bridge.js";
-import { installDaemon, uninstallDaemon } from "./install.js";
 
 const cmd = process.argv[2] ?? "serve";
 
@@ -72,17 +70,6 @@ async function serve() {
 }
 
 async function daemon() {
-  const sub = process.argv[3];
-  if (sub === "install") {
-    await installDaemon(parsePortArg(4));
-    return;
-  }
-  if (sub === "uninstall") {
-    await uninstallDaemon();
-    return;
-  }
-
-  // No subcommand → run the daemon in-process.
   acquireLockOrExit();
   installShutdownHandlers();
   runDaemon(parsePortArg(3));
@@ -146,8 +133,6 @@ function printHelp() {
       "",
       "Commands:",
       "  daemon                Run the HTTP daemon in this process (--port N to override).",
-      "  daemon install        Install + start the launchd user agent (macOS).",
-      "  daemon uninstall      Stop + remove the launchd user agent (macOS).",
       "  bridge                Stdio→HTTP proxy. Use this in Claude Desktop's config:",
       "                          {\"command\": \"pl-mcp\", \"args\": [\"bridge\"]}",
       "  serve                 Run the MCP server over stdio (single-host fallback).",
@@ -163,6 +148,7 @@ function printHelp() {
       "  PROJECTIONLAB_HEADLESS       Set to 'false' to run with a visible browser (default: true)",
       "  PROJECTIONLAB_BASE_URL       App URL (default: https://app.projectionlab.com/)",
       "  PROJECTIONLAB_PORT           Daemon/bridge port (default: 7301)",
+      "  PROJECTIONLAB_HOST           Daemon bind address (default: 127.0.0.1; set 0.0.0.0 in a container)",
       "",
     ].join("\n"),
   );
