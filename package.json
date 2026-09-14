@@ -5,12 +5,15 @@
   "type": "module",
   "license": "MIT",
   "author": "Peter Vulgaris",
+  "contributors": [
+    "Barry Ridge"
+  ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/pvulgaris/projectionlab-mcp.git"
+    "url": "git+https://github.com/barryridge/projectionlab-mcp.git"
   },
-  "homepage": "https://github.com/pvulgaris/projectionlab-mcp#readme",
-  "bugs": "https://github.com/pvulgaris/projectionlab-mcp/issues",
+  "homepage": "https://github.com/barryridge/projectionlab-mcp#readme",
+  "bugs": "https://github.com/barryridge/projectionlab-mcp/issues",
   "engines": {
     "node": ">=20"
   },

@@ -3,6 +3,12 @@ node_modules/
 dist/
 *.log
 .env
+.env.*
 .claude/settings.local.json
 CLAUDE.md
 *.plugin
+
+# Plan snapshots/exports are a complete financial position — never commit one
+projectionlab-*.json
+backups/
+key

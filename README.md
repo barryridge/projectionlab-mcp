@@ -1,5 +1,7 @@
 # projectionlab-mcp
 
+> **Fork of [pvulgaris/projectionlab-mcp](https://github.com/pvulgaris/projectionlab-mcp)**, which was archived by its author in July 2026 (MIT licensed). This fork is maintained by Barry Ridge for personal use: the planned divergence is remote access via Tailscale Funnel with in-process OAuth, Docker deployment on Linux replacing the macOS launchd installer, serialized browser-page access for concurrent tool calls, and tests. No fixes or compatibility updates are coming from upstream.
+
 A [Model Context Protocol](https://modelcontextprotocol.io) server for [ProjectionLab](https://projectionlab.com). Exposes plan reads, account updates, snapshots, and rollback as MCP tools — so you can ask Claude (or any MCP-aware host) things like:
 
 - *What's in my ProjectionLab plan?*
@@ -28,7 +30,7 @@ The Plugin API is a ProjectionLab Pro feature — confirm Settings → Plugins s
 ### Setup
 
 ```sh
-git clone https://github.com/pvulgaris/projectionlab-mcp.git
+git clone https://github.com/barryridge/projectionlab-mcp.git
 cd projectionlab-mcp
 npm install
 npx playwright install chromium     # downloads the Chromium build Playwright will drive
