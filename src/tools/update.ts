@@ -11,6 +11,7 @@
  */
 
 import { exportData, updateAccount } from "../api.js";
+import { withPageExclusive } from "../browser.js";
 import { plSnapshot } from "./snapshot.js";
 
 interface UpdateArgs {
@@ -20,7 +21,15 @@ interface UpdateArgs {
   skip_snapshot?: boolean;
 }
 
+/**
+ * Holds the page queue for the whole snapshot → resolve → write → verify
+ * sequence so a concurrent call can't interleave between the steps.
+ */
 export async function plUpdateAccount(args: UpdateArgs) {
+  return withPageExclusive(() => plUpdateAccountInner(args));
+}
+
+async function plUpdateAccountInner(args: UpdateArgs) {
   if (!args.id && !args.name) {
     throw new Error("Provide either `id` or `name` to identify the account.");
   }

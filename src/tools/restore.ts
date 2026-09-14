@@ -15,6 +15,7 @@
 
 import fs from "node:fs/promises";
 import { exportData } from "../api.js";
+import { withPageExclusive } from "../browser.js";
 import { plSnapshot, resolveSnapshot, type ResolveSnapshotArgs } from "./snapshot.js";
 import { plUpdateAccount } from "./update.js";
 
@@ -117,7 +118,15 @@ interface AppliedRow {
   writeError: string | null;
 }
 
+/**
+ * Holds the page queue for the entire batch — preview, pre-restore snapshot,
+ * and every per-account update — so no concurrent write can land mid-restore.
+ */
 export async function plRestoreApply(args: ResolveSnapshotArgs) {
+  return withPageExclusive(() => plRestoreApplyInner(args));
+}
+
+async function plRestoreApplyInner(args: ResolveSnapshotArgs) {
   const preview = await plRestorePreview(args);
   if (preview.changes.length === 0) {
     return {

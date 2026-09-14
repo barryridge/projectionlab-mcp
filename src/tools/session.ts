@@ -8,7 +8,13 @@
  * doesn't re-read it).
  */
 
-import { statusReport, shutdown, loginInteractive, withLoginLock } from "../browser.js";
+import {
+  statusReport,
+  shutdown,
+  loginInteractive,
+  withLoginLock,
+  withPageExclusive,
+} from "../browser.js";
 import { validateApiKey } from "../api.js";
 
 export async function plSessionStatus() {
@@ -20,10 +26,14 @@ export async function plValidateKey() {
 }
 
 export async function plReloadSession() {
-  await shutdown();
-  // statusReport calls ensurePage internally, which lazy-launches a fresh
-  // context that re-reads the persistent profile from disk.
-  return await statusReport();
+  // Exclusive: the shutdown/relaunch pair must not interleave with a tool
+  // call that is mid-evaluate on the old context.
+  return withPageExclusive(async () => {
+    await shutdown();
+    // statusReport calls ensurePage internally, which lazy-launches a fresh
+    // context that re-reads the persistent profile from disk.
+    return await statusReport();
+  });
 }
 
 interface LoginArgs {
@@ -40,12 +50,17 @@ interface LoginArgs {
  * write doesn't race the auth swap.
  */
 export async function plLoginInteractive(args: LoginArgs = {}) {
-  return await withLoginLock(async () => {
-    await shutdown();
-    const timeoutMs = (args.timeout_seconds ?? 300) * 1000;
-    await loginInteractive(timeoutMs);
-    // statusReport lazy-launches the headless context against the new profile
-    // and confirms the auth shows through end-to-end.
-    return await statusReport();
-  });
+  // Queue first (waits for in-flight page work to finish), then take the
+  // login lock (rejects direct getReadyPage callers and double-logins while
+  // the headed window owns the profile dir).
+  return withPageExclusive(() =>
+    withLoginLock(async () => {
+      await shutdown();
+      const timeoutMs = (args.timeout_seconds ?? 300) * 1000;
+      await loginInteractive(timeoutMs);
+      // statusReport lazy-launches the headless context against the new profile
+      // and confirms the auth shows through end-to-end.
+      return await statusReport();
+    }),
+  );
 }

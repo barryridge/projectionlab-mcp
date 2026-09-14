@@ -13,11 +13,45 @@
 
 import { chromium, BrowserContext, Page } from "playwright";
 import fs from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { config, apiKeyExists } from "./config.js";
 
 let ctx: BrowserContext | null = null;
 let page: Page | null = null;
 let initPromise: Promise<Page> | null = null;
+
+// Page-access queue. There is one page shared by every tool call, and some
+// operations (write-then-verify, batch restores) must not interleave. Every
+// page consumer enqueues onto a single promise chain; `queueContext` makes the
+// queue reentrant, so a multi-step operation holding the queue can call
+// through the same wrappers without deadlocking on itself.
+const queueContext = new AsyncLocalStorage<true>();
+let chain: Promise<unknown> = Promise.resolve();
+
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  if (queueContext.getStore()) return fn(); // already holding the queue
+  const run = chain.then(() => queueContext.run(true, fn));
+  // A failed task must not poison the queue for the next one.
+  chain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** Run `fn` with the ready page, serialized against all other page work. */
+export function withPage<T>(fn: (p: Page) => Promise<T>): Promise<T> {
+  return enqueue(async () => fn(await getReadyPage()));
+}
+
+/**
+ * Hold the queue across a whole multi-step operation (snapshot → resolve →
+ * write → verify, or a batch restore). Nested withPage/withPageExclusive
+ * calls made inside `fn` run inline instead of re-enqueueing.
+ */
+export function withPageExclusive<T>(fn: () => Promise<T>): Promise<T> {
+  return enqueue(fn);
+}
 
 // Login mutex. While true, all other tool calls are rejected so the headed
 // login Chromium can have exclusive access to the profile dir.
@@ -103,15 +137,19 @@ export async function getReadyPage(): Promise<Page> {
 }
 
 export async function shutdown(): Promise<void> {
-  if (ctx) {
-    try {
-      await ctx.close();
-    } catch {
-      /* ignore */
+  // Queued: closing the context mid-evaluate would fail whatever call is
+  // currently using the page.
+  return enqueue(async () => {
+    if (ctx) {
+      try {
+        await ctx.close();
+      } catch {
+        /* ignore */
+      }
     }
-  }
-  ctx = null;
-  page = null;
+    ctx = null;
+    page = null;
+  });
 }
 
 /**
@@ -164,6 +202,10 @@ export async function loginInteractive(timeoutMs = 5 * 60_000): Promise<void> {
  * to report what's wrong instead of failing the call.
  */
 export async function statusReport() {
+  return enqueue(statusReportInner);
+}
+
+async function statusReportInner() {
   const out = {
     keyPath: config.keyPath,
     profilePath: config.profileDir,

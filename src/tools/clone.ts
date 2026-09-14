@@ -24,6 +24,7 @@
 
 import { randomUUID } from "node:crypto";
 import { exportData, probePluginApi, restorePlans } from "../api.js";
+import { withPageExclusive } from "../browser.js";
 import { plSnapshot } from "./snapshot.js";
 
 const REMAPPED_COLLECTIONS = ["income", "expenses", "assets", "accounts", "priorities"] as const;
@@ -237,7 +238,15 @@ function verifyClone(input: VerifyInput): { verified: boolean; violations: strin
   return { verified: violations.length === 0, violations };
 }
 
+/**
+ * Holds the page queue for the whole probe → export → restorePlans → verify
+ * sequence. Long, but correctness beats throughput on a single-user server.
+ */
 export async function plCreateScenario(args: CreateScenarioArgs) {
+  return withPageExclusive(() => plCreateScenarioInner(args));
+}
+
+async function plCreateScenarioInner(args: CreateScenarioArgs) {
   // 1. Arity probe.
   const surface = await probePluginApi();
   if (!surface.hasRestorePlans || !surface.hasExportData) {

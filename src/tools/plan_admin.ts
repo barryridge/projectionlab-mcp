@@ -13,6 +13,7 @@
  */
 
 import { exportData, probePluginApi, restorePlans } from "../api.js";
+import { withPageExclusive } from "../browser.js";
 import { plSnapshot } from "./snapshot.js";
 
 const EVENT_COLLECTIONS = ["income", "expenses", "assets", "accounts", "priorities"] as const;
@@ -52,7 +53,15 @@ export interface DeleteScenarioArgs {
   id: string;
 }
 
+/**
+ * Holds the page queue for the whole probe → export → restorePlans → verify
+ * sequence so nothing lands between the export and the plan-list rewrite.
+ */
 export async function plDeleteScenario(args: DeleteScenarioArgs) {
+  return withPageExclusive(() => plDeleteScenarioInner(args));
+}
+
+async function plDeleteScenarioInner(args: DeleteScenarioArgs) {
   if (!args.id || typeof args.id !== "string") {
     throw new Error("`id` is required (string). Look up via pl_export before calling.");
   }
