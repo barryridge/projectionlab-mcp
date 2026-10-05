@@ -49,6 +49,23 @@ const now = () => Math.floor(Date.now() / 1000);
 // fixed-size digests instead of the raw strings.
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
 
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ESCAPES[c]);
+
+// Host that will receive the authorization code, for display on the consent
+// page. Registration is open by design, so an attacker can register a client
+// pointing at their own redirect_uri and send a link to an /authorize URL
+// that looks exactly like the real one. Naming the destination is what lets
+// a human tell the two apart. Returns null if the URI won't parse, in which
+// case the page says nothing rather than something misleading.
+const redirectHost = (uri) => {
+  try {
+    return new URL(uri).host;
+  } catch {
+    return null;
+  }
+};
+
 export function createOAuth({ baseUrl, authPassword, serviceName }) {
   const issuer = baseUrl.replace(/\/+$/, "");
   const signingKey = Buffer.from(
@@ -123,7 +140,7 @@ export function createOAuth({ baseUrl, authPassword, serviceName }) {
     bearer_methods_supported: ["header"],
   };
 
-  const consentPage = ({ txn, error }) => `<!doctype html>
+  const consentPage = ({ txn, error, redirectUri }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -142,11 +159,22 @@ export function createOAuth({ baseUrl, authPassword, serviceName }) {
   button { margin-top: .75rem; border: none; background: #4a5ecc; color: #fff;
            cursor: pointer; }
   .err { color: #c33; font-size: .85rem; }
+  .dest { font-size: .85rem; opacity: 1;
+          border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+          border-radius: 8px; padding: .6rem .75rem; }
+  .dest strong { word-break: break-all; }
 </style></head><body>
 <form method="post" action="/consent" autocomplete="off">
   <h1>${serviceName}</h1>
   <p>An MCP client is requesting access to ${serviceName}.
      Enter the access token (<code>MCP_AUTH_TOKEN</code>) to approve.</p>
+  ${
+    redirectHost(redirectUri)
+      ? `<p class="dest">Approving sends the authorization code to
+     <strong>${escapeHtml(redirectHost(redirectUri))}</strong>.
+     If you do not recognise that, close this page.</p>`
+      : ""
+  }
   ${error ? `<p class="err">${error}</p>` : ""}
   <input type="hidden" name="txn" value="${txn}">
   <input type="password" name="password" placeholder="Access token" required autofocus>
@@ -235,7 +263,7 @@ export function createOAuth({ baseUrl, authPassword, serviceName }) {
       exp: now() + TXN_TTL_S,
       jti: randomBytes(8).toString("hex"),
     });
-    res.type("html").send(consentPage({ txn }));
+    res.type("html").send(consentPage({ txn, redirectUri: q.redirect_uri }));
   });
 
   router.post("/consent", express.urlencoded({ extended: false, limit: "16kb" }), async (req, res) => {
@@ -245,7 +273,10 @@ export function createOAuth({ baseUrl, authPassword, serviceName }) {
       // Flat-rate damping on top of Caddy's per-IP rate limit. The secret is
       // machine-generated (≥256-bit) so online guessing is hopeless anyway.
       await new Promise((r) => setTimeout(r, 750));
-      return res.status(401).type("html").send(consentPage({ txn: req.body?.txn, error: "Wrong access token." }));
+      return res
+        .status(401)
+        .type("html")
+        .send(consentPage({ txn: req.body?.txn, error: "Wrong access token.", redirectUri: txn.redirect_uri }));
     }
     const code = sign({
       t: "code",
