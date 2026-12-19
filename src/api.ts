@@ -7,29 +7,27 @@
 
 import { withPage } from "./browser.js";
 import { readApiKey } from "./config.js";
+import { normalizeExport, toRawPlans, type PLExport } from "./normalize.js";
 
-export interface PLExport {
-  meta?: any;
-  plans?: any[];
-  progress?: any;
-  settings?: any;
-  today?: {
-    savingsAccounts?: any[];
-    investmentAccounts?: any[];
-    assets?: any[];
-    debts?: any[];
-    [k: string]: any;
-  };
-  [k: string]: any;
-}
+export type { PLExport } from "./normalize.js";
 
-export async function exportData(): Promise<PLExport> {
+/**
+ * Raw upstream exportData payload, exactly as PL returns it. Use this for
+ * snapshots (so they stay importable via PL's own Restore). Everything else
+ * should use exportData(), which returns the normalized legacy-compatible view.
+ */
+export async function exportRaw(): Promise<any> {
   const key = readApiKey();
   return withPage(async (page) => {
     return await page.evaluate(async (k: string) => {
       return await (window as any).projectionlabPluginAPI.exportData({ key: k });
     }, key);
   });
+}
+
+/** Normalized export (see normalize.ts). Works for both V5 and legacy PL. */
+export async function exportData(): Promise<PLExport> {
+  return normalizeExport(await exportRaw());
 }
 
 export interface UpdateAccountResult {
@@ -52,13 +50,34 @@ export async function updateAccount(
         } catch (e: any) {
           writeError = String(e?.message ?? e);
         }
+        // V5: the Plugin API mutates the live store; make sure the change is
+        // flushed to the server before we report success. Best-effort — if
+        // the internal store isn't where we expect, fall through and rely on
+        // PL's own autosave.
+        if (!writeError) {
+          try {
+            const pinia = (document.querySelector("#app") as any)?.__vue_app__?.config
+              ?.globalProperties?.$pinia;
+            const saving = pinia?._s?.get("appDataSaving");
+            if (saving?.markCurrentFinancesDirty && saving?.savePendingChanges) {
+              saving.markCurrentFinancesDirty({ warnBeforeUnload: false });
+              await saving.savePendingChanges();
+            }
+          } catch (e: any) {
+            writeError = `write applied but save flush failed: ${String(e?.message ?? e)}`;
+          }
+        }
         const data = await api.exportData({ key: k });
-        const all = [
-          ...(data.today?.savingsAccounts || []),
-          ...(data.today?.investmentAccounts || []),
-          ...(data.today?.assets || []),
-        ];
-        const acct = all.find((a: any) => a.id === accountId) || null;
+        let acct: any = data?.documents?.currentFinances?.accounts?.[accountId] ?? null;
+        if (!acct) {
+          const all = [
+            ...(data?.today?.savingsAccounts || []),
+            ...(data?.today?.investmentAccounts || []),
+            ...(data?.today?.assets || []),
+            ...(data?.today?.debts || []),
+          ];
+          acct = all.find((a: any) => a.id === accountId) || null;
+        }
         return { writeError, observed: acct };
       },
       { k: key, accountId: id, payload: fields },
@@ -76,7 +95,12 @@ export interface RestorePlansResult {
  * outside, so a single writeError covers both. Callers must verify via a
  * re-exportData() after this returns.
  */
-export async function restorePlans(newPlans: any[]): Promise<RestorePlansResult> {
+export async function restorePlans(
+  newPlans: any[],
+  format: PLExport["_format"] = "v5",
+): Promise<RestorePlansResult> {
+  // Never send normalization-only fields (active/main) back upstream.
+  newPlans = toRawPlans(newPlans, format ?? "v5");
   const key = readApiKey();
   return withPage(async (page) =>
     page.evaluate(

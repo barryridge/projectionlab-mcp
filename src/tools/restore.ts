@@ -16,6 +16,7 @@
 import fs from "node:fs/promises";
 import { exportData } from "../api.js";
 import { withPageExclusive } from "../browser.js";
+import { looksLikeExport, normalizeExport } from "../normalize.js";
 import { plSnapshot, resolveSnapshot, type ResolveSnapshotArgs } from "./snapshot.js";
 import { plUpdateAccount } from "./update.js";
 
@@ -29,6 +30,18 @@ interface AccountRow {
 
 function rosterFromExport(data: any): AccountRow[] {
   const out: AccountRow[] = [];
+  if (data._format === "v5") {
+    // V5: accounts and debts carry balance (+ costBasis); real assets carry
+    // `value`, which is not part of the restore surface.
+    for (const a of [
+      ...(data.today?.savingsAccounts || []),
+      ...(data.today?.investmentAccounts || []),
+      ...(data.today?.debts || []),
+    ]) {
+      out.push({ id: a.id, name: a.name, type: a.type, balance: a.balance, costBasis: a.costBasis });
+    }
+    return out;
+  }
   for (const a of data.today?.savingsAccounts || []) {
     out.push({ id: a.id, name: a.name, type: a.type, balance: a.balance });
   }
@@ -60,13 +73,22 @@ export async function plRestorePreview(args: ResolveSnapshotArgs) {
   const snapshotJson = JSON.parse(await fs.readFile(entry.path, "utf-8"));
   // Sanity-check the file is a PL export. Without this, pointing at a random
   // JSON file silently yields empty changes/additions/deletions — confusing.
-  if (!snapshotJson || typeof snapshotJson !== "object" || !snapshotJson.today) {
+  if (!looksLikeExport(snapshotJson)) {
     throw new Error(
-      `Snapshot file does not look like a ProjectionLab export (missing top-level \`today\`): ${entry.path}`,
+      `Snapshot file does not look like a ProjectionLab export (no \`today\` or \`documents\`): ${entry.path}`,
     );
   }
-  const snapAccounts = rosterFromExport(snapshotJson);
+  const snapData = normalizeExport(snapshotJson);
   const currentData = await exportData();
+  if (snapData._format !== currentData._format) {
+    // Pre-V5 snapshots can't be diffed against V5 state reliably: legacy
+    // real assets carried loan balances that now live on debt records.
+    throw new Error(
+      `Snapshot is ${snapData._format} format but ProjectionLab is now ${currentData._format}; ` +
+        `restore it through ProjectionLab's own Restore instead: ${entry.path}`,
+    );
+  }
+  const snapAccounts = rosterFromExport(snapData);
   const currAccounts = rosterFromExport(currentData);
 
   const snapById = new Map(snapAccounts.map((a) => [a.id, a]));

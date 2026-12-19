@@ -196,7 +196,7 @@ function verifyClone(input: VerifyInput): { verified: boolean; violations: strin
     violations.push(`active plan changed (${preActive?.id} → ${postActive?.id})`);
   }
 
-  const todayLabels = ["savingsAccounts", "investmentAccounts", "assets"] as const;
+  const todayLabels = ["savingsAccounts", "investmentAccounts", "assets", "debts"] as const;
   for (const label of todayLabels) {
     const pre = input.preWriteToday?.[label] ?? [];
     const post = input.postWriteToday?.[label] ?? [];
@@ -354,15 +354,23 @@ async function plCreateScenarioInner(args: CreateScenarioArgs) {
 
   const newPlanId = randomUUID();
   clone.id = newPlanId;
-  clone.simKey =
-    Math.max(0, ...(recheck.plans ?? []).map((p: any) => p.simKey ?? 0)) + 1;
+  if ("simKey" in sourcePlan) {
+    clone.simKey =
+      Math.max(0, ...(recheck.plans ?? []).map((p: any) => p.simKey ?? 0)) + 1;
+  }
+  // V5 orders plans by meta.index; put the clone at the end of the list.
+  if (recheck._format === "v5") {
+    clone.meta = { ...(clone.meta ?? {}) };
+    clone.meta.index =
+      Math.max(-1, ...(recheck.plans ?? []).map((p: any) => p.meta?.index ?? -1)) + 1;
+  }
   if (clone.meta && typeof clone.meta === "object" && "runKey" in clone.meta) {
     clone.meta.runKey =
       Math.max(0, ...(recheck.plans ?? []).map((p: any) => p.meta?.runKey ?? 0)) + 1;
   }
   clone.name = newName;
   clone.lastUpdated = Date.now();
-  clone.active = false;
+  clone.active = false; // stripped again before write on V5 (see toRawPlans)
 
   // Apply modifications to the clone.
   const modSummary: Array<{
@@ -408,7 +416,7 @@ async function plCreateScenarioInner(args: CreateScenarioArgs) {
 
   // 8. Write.
   const newPlans = [...(recheck.plans ?? []), clone];
-  const { writeError } = await restorePlans(newPlans);
+  const { writeError } = await restorePlans(newPlans, recheck._format);
   if (writeError) {
     return {
       resolved: true,

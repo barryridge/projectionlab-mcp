@@ -37,7 +37,7 @@
     "prepare": "npm run build",
     "dev": "tsx src/cli.ts",
     "serve": "node dist/cli.js serve",
-    "test": "echo 'no tests yet' && exit 1"
+    "test": "tsc && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

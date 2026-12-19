@@ -21,7 +21,14 @@ export function scrub<T>(input: T): T {
 }
 
 function redactKey(obj: any): void {
+  // Legacy export shape.
   if (obj?.settings?.plugins?.apiKey) obj.settings.plugins.apiKey = "[redacted]";
+  // V5 envelope: { documents: { settings: { plugins: { apiKey } } } }.
+  if (obj?.documents?.settings?.plugins?.apiKey) {
+    obj.documents.settings.plugins.apiKey = "[redacted]";
+  }
+  // Normalized view keeps the raw envelope on `_raw`.
+  if (obj?._raw && obj._raw !== obj) redactKey(obj._raw);
 }
 
 function deletePath(obj: any, path: string[]): void {

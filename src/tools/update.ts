@@ -12,6 +12,7 @@
 
 import { exportData, updateAccount } from "../api.js";
 import { withPageExclusive } from "../browser.js";
+import { todayRoster } from "../normalize.js";
 import { plSnapshot } from "./snapshot.js";
 
 interface UpdateArgs {
@@ -52,11 +53,7 @@ async function plUpdateAccountInner(args: UpdateArgs) {
 
   // Resolve target account.
   const data = await exportData();
-  const all = [
-    ...(data.today?.savingsAccounts || []),
-    ...(data.today?.investmentAccounts || []),
-    ...(data.today?.assets || []),
-  ];
+  const all = todayRoster(data);
 
   let target: any;
   if (args.id) {
@@ -90,9 +87,25 @@ async function plUpdateAccountInner(args: UpdateArgs) {
     throw new Error("All fields were undefined after stripping; nothing to write.");
   }
 
+  // V5 renamed a real asset's market value from `amount` to `value`, and its
+  // loan balance now lives on a separate debt record.
+  if (data._format === "v5" && target.kind === "real-asset") {
+    if ("amount" in fields) {
+      if (!("value" in fields)) fields.value = fields.amount;
+      delete fields.amount;
+    }
+    if ("balance" in fields) {
+      throw new Error(
+        `In ProjectionLab V5 a real asset has no balance; update its loan instead` +
+          (target.loanId ? ` (debt id ${target.loanId}).` : "."),
+      );
+    }
+  }
+
   // Capture before-values for the response.
   const before: Record<string, unknown> = {};
-  for (const k of Object.keys(fields)) before[k] = target[k];
+  const rawTarget = data.today?.accounts?.[target.id] ?? target;
+  for (const k of Object.keys(fields)) before[k] = rawTarget[k];
 
   const { writeError, observed } = await updateAccount(target.id, fields);
 

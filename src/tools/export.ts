@@ -5,6 +5,7 @@
  */
 
 import { exportData, type PLExport } from "../api.js";
+import { todayRoster } from "../normalize.js";
 import { scrub } from "../scrub.js";
 
 function activePlan(data: PLExport): any {
@@ -27,6 +28,8 @@ export async function plExport() {
       id: p.id,
       name: p.name,
       active: p.active,
+      ...(p.main ? { main: true } : {}),
+      startingConditions: p.startingConditionsType,
       counts: {
         accounts: accts.length,
         income: p.income?.events?.length ?? 0,
@@ -41,6 +44,9 @@ export async function plExport() {
     };
   });
   return {
+    format: data._format,
+    activePlanId: data.activePlanId ?? plans.find((p: any) => p.active)?.id ?? null,
+    mainPlanId: data.mainPlanId ?? null,
     today: {
       savingsAccounts: data.today?.savingsAccounts?.length ?? 0,
       investmentAccounts: data.today?.investmentAccounts?.length ?? 0,
@@ -70,13 +76,15 @@ function realEstateExtras(a: any, planEvent: any | null): Record<string, unknown
   if (a.type !== "real-estate") return {};
   const src = planEvent ?? a;
   const re: Record<string, unknown> = {
-    marketValue: src.amount,
+    // V5 stores market value in `value`; legacy used `amount`.
+    marketValue: src.value ?? src.amount,
     paymentMethod: src.paymentMethod,
     classification: src.classification,
     excludeLoanFromLNW: src.excludeLoanFromLNW,
   };
-  if (typeof src.amount === "number" && typeof a.balance === "number") {
-    re.netEquity = src.amount - a.balance;
+  const mv = src.value ?? src.amount;
+  if (typeof mv === "number" && typeof a.balance === "number") {
+    re.netEquity = mv - a.balance;
   }
   if (src.paymentMethod === "financed") {
     re.loan = {
@@ -113,25 +121,24 @@ function activePlanAssetEventByAssetId(data: any, todayAssetId: string): any | n
 
 export async function plGetAccounts() {
   const data = scrub(await exportData());
-  const assemble = (arr: any[] | undefined, bucket: string, withRealEstate = false) =>
-    (arr || []).map((a: any) => {
-      const planEvent = withRealEstate ? activePlanAssetEventByAssetId(data, a.id) : null;
-      return {
-        id: a.id,
-        name: a.name,
-        type: a.type,
-        owner: a.owner,
-        balance: a.balance,
-        ...(a.costBasis !== undefined ? { costBasis: a.costBasis } : {}),
-        bucket,
-        ...(withRealEstate ? realEstateExtras(a, planEvent) : {}),
-      };
-    });
-  return [
-    ...assemble(data.today?.savingsAccounts, "savings"),
-    ...assemble(data.today?.investmentAccounts, "investment"),
-    ...assemble(data.today?.assets, "asset", true),
-  ];
+  return todayRoster(data).map((a: any) => {
+    const isAsset = a.bucket === "asset";
+    const planEvent = isAsset ? activePlanAssetEventByAssetId(data, a.id) : null;
+    return {
+      id: a.id,
+      name: a.name,
+      type: a.type,
+      owner: a.owner,
+      ...(a.kind ? { kind: a.kind } : {}),
+      balance: a.balance,
+      ...(a.costBasis !== undefined ? { costBasis: a.costBasis } : {}),
+      ...(isAsset && a.value !== undefined ? { value: a.value } : {}),
+      ...(isAsset && a.loanId ? { loanId: a.loanId } : {}),
+      ...(a.securedByAssetId ? { securedByAssetId: a.securedByAssetId } : {}),
+      bucket: a.bucket,
+      ...(isAsset ? realEstateExtras(a, planEvent) : {}),
+    };
+  });
 }
 
 export async function plGetAccount(args: { id?: string; name?: string }) {
