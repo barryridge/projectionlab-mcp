@@ -12,7 +12,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { exportData } from "../api.js";
+import { exportRaw } from "../api.js";
 import { scrub } from "../scrub.js";
 import { config } from "../config.js";
 
@@ -55,7 +55,9 @@ interface SnapshotArgs {
 }
 
 export async function plSnapshot(args: SnapshotArgs = {}) {
-  const data = scrub(await exportData());
+  // Raw upstream payload (not the normalized view) so the file stays
+  // importable through ProjectionLab's own Restore.
+  const data = scrub(await exportRaw());
   const json = JSON.stringify(data, null, 2);
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   const filename = `projectionlab-${ts}.json`;

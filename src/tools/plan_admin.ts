@@ -133,7 +133,7 @@ async function plDeleteScenarioInner(args: DeleteScenarioArgs) {
 
   // 5. Write — filter out the target plan.
   const newPlans = (recheck.plans ?? []).filter((p: any) => p.id !== args.id);
-  const { writeError } = await restorePlans(newPlans);
+  const { writeError } = await restorePlans(newPlans, recheck._format);
   if (writeError) {
     return {
       verified: false,
