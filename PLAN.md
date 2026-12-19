@@ -215,9 +215,12 @@ cellular data.
 
 ## Phase 6 — Tests
 
-`package.json` currently has `"test": "echo 'no tests yet' && exit 1"`. For a
-fork that will be modified against a moving target, this is the most expensive
-gap on the list.
+**Started.** `npm test` now runs (`tsc && node --test test/*.test.mjs`), seven
+tests passing — the V5 normalization fix brought item 3 (scrub) and the
+normalization layer with it. Items 1 and 2 are still open.
+
+For a fork that will be modified against a moving target, this is the most
+expensive gap on the list.
 
 The blocker is that everything routes through `page.evaluate()`. So the work is
 mostly a refactor: **separate pure logic from browser calls.**
@@ -229,8 +232,14 @@ Highest value first:
    object. Extract and test them against a fixture export.
 2. `restore.ts` — the snapshot-vs-current diff producing changes / additions /
    deletions. Pure, and the logic that decides what gets overwritten.
-3. `scrub.ts` — API-key redaction before snapshots hit disk. Small, security
-   relevant, trivially testable.
+3. ~~`scrub.ts` — API-key redaction before snapshots hit disk.~~ **Done.**
+   `test/normalize.test.mjs` covers redaction across the raw V5 envelope, the
+   normalized view (which carries the envelope on `_raw`) and the legacy shape,
+   and asserts `scrub` does not mutate its input. The test searches the
+   serialized output for the key rather than asserting on one path — V5 broke
+   redaction precisely by moving the path. Also covered: V5 → legacy
+   normalization (`src/normalize.ts`), bucketing, archived-record exclusion,
+   active/main derivation, and `toRawPlans` stripping synthetic fields.
 
 Capture one real `exportData()` output as a fixture (**scrubbed** — it contains
 the API key and Barry's complete finances; keep it out of git or synthesise a

@@ -12,3 +12,6 @@ CLAUDE.md
 projectionlab-*.json
 backups/
 key
+
+# Inbound patch drops — applied via `git am`, so the content lives in history
+patches/
